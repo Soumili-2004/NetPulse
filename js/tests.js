@@ -1,0 +1,25 @@
+/* tests.js - vanilla assertions. Browser: open tests.html. Node: see README. */
+var NP=NP||{};
+NP.runTests=function(){const R=[],K=NP.core,E=NP.engine;
+ const t=(n,f)=>{K.init(true);try{f();R.push([n,'PASS']);}catch(e){R.push([n,'FAIL: '+e.message]);}};
+ const eq=(a,b)=>{if(a!==b)throw Error(a+' !== '+b);};
+ const ev=()=>E.evaluate(K.state().base),st=id=>ev()[id].status;
+ t('T01 all operational at start',()=>NP.COMPONENTS.forEach(c=>eq(st(c.id),'operational')));
+ t('T02 db failure impacts api, pay, mail',()=>{K.act('db','fail');eq(st('db'),'failed');eq(st('api'),'failed');eq(st('pay'),'failed');eq(st('mail'),'failed');eq(st('web'),'operational');});
+ t('T03 recovery restores dependents',()=>{K.act('db','fail');K.act('db','recover');NP.COMPONENTS.forEach(c=>eq(st(c.id),'operational'));});
+ t('T04 recover db while auth still failed keeps api down',()=>{K.act('db','fail');K.act('auth','fail');K.act('db','recover');eq(st('api'),'failed');eq(st('pay'),'operational');K.act('auth','recover');eq(st('api'),'operational');});
+ t('T05 fail twice rejected',()=>{K.act('db','fail');eq(K.act('db','fail').ok,false);});
+ t('T06 recover operational rejected',()=>eq(K.act('db','recover').ok,false));
+ t('T07 maintenance preserved & cannot be failed',()=>{K.act('cache','maintain');eq(K.act('cache','fail').ok,false);eq(st('cache'),'maintenance');eq(st('web'),'degraded');});
+ t('T08 optional dep failure only degrades',()=>{K.act('cache','fail');eq(st('web'),'degraded');eq(st('api'),'degraded');});
+ t('T09 one incident per outage, resolved on recovery',()=>{K.act('db','fail');eq(K.state().incidents.length,1);eq(K.state().incidents[0].severity,'P1');K.act('db','recover');eq(K.state().incidents[0].status,'Resolved');});
+ t('T10 new outage after resolve creates new incident',()=>{K.act('db','fail');K.act('db','recover');K.act('db','fail');eq(K.state().incidents.length,2);});
+ t('T11 BFS order starts at depth 1',()=>{K.act('db','fail');const p=K.lastPropagation;eq(p[0].depth,1);eq(p.map(x=>x.id).sort().join(),'api,mail,pay');});
+ t('T12 event log + CSV export',()=>{K.act('db','fail');eq(K.state().logs.length>=4,true);eq(K.csv().split('\n').length>=5,true);eq(K.csv().startsWith('Event ID'),true);});
+ t('T13 corrupted storage rejected',()=>{eq(K.load('{bad json'),false);eq(K.load('{"base":{}}'),false);});
+ t('T14 valid saved state restored',()=>{K.act('db','fail');const j=JSON.stringify(K.state());K.init(true);eq(K.load(j),true);eq(st('db'),'failed');});
+ t('T15 random pick obeys rules',()=>{eq(K.pick('recover'),null);const id=K.pick('fail',()=>0);eq(id,'lb');K.act('lb','fail');K.act('db','fail');K.act('auth','fail');eq(K.pick('fail'),null);});
+ t('T16 reset clears state',()=>{K.act('db','fail');K.reset();eq(K.state().incidents.length,0);eq(st('db'),'operational');});
+ t('T17 stats reflect incidents',()=>{K.act('db','fail');K.act('db','recover');const s=K.stats();eq(s.total,1);eq(s.resolved,1);eq(s.topFail[0],'db');});
+ t('T18 cannot resolve incident while failed',()=>{K.act('db','fail');eq(K.setIncidentStatus('INC-001','Resolved').ok,false);eq(K.setIncidentStatus('INC-001','Investigating').ok,true);});
+ return R;};
